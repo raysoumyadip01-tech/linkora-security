@@ -70,11 +70,11 @@ Required / supported server-side environment variables:
 - `DATABASE_URL` *(optional)*: PostgreSQL connection string (e.g., Neon PostgreSQL) for optional registered user accounts and saved scan summaries. Guest scanning works without a database.
 
 ### 3. Database Setup (Optional PostgreSQL)
-If `DATABASE_URL` is configured, the backend automatically runs `migrations/001_initial_schema.sql`-compatible table initialization on startup. You can also apply `migrations/001_initial_schema.sql` directly to your PostgreSQL database.
+If `DATABASE_URL` is configured, the backend automatically runs `migrations/001_initial_schema.sql`-compatible table initialization on startup. You can also apply `migrations/001_initial_schema.sql` directly to your PostgreSQL database. The Node.js server supports PostgreSQL through `pg`; Cloudflare Workers use Neon's serverless PostgreSQL driver and require a Neon connection string for account storage.
 
 ### 4. Run Locally
 ```bash
-# Development server (Express + Vite on port 3000)
+# Cloudflare-compatible Vite + Express Worker development server
 npm run dev
 
 # Run automated tests
@@ -86,7 +86,25 @@ npm run lint
 # Build & run production server
 npm run build
 npm start
+
+# Run the Node.js development server instead
+npm run dev:node
 ```
+
+### Cloudflare Workers
+
+The Cloudflare Vite plugin builds the React SPA as static assets and routes `/api/*` requests through the existing Express API. Configure secrets in Cloudflare (never in `wrangler.jsonc` or source control):
+
+```bash
+npx wrangler secret put DATABASE_URL
+npx wrangler secret put GEMINI_API_KEY
+npx wrangler secret put GOOGLE_WEB_RISK_API_KEY
+npx wrangler secret put VIRUSTOTAL_API_KEY
+npx wrangler secret put URLHAUS_AUTH_KEY
+npx wrangler secret put ABUSEIPDB_API_KEY
+```
+
+`DATABASE_URL` is required for registered accounts and persistent history; without it, guest scans remain available but account persistence is disabled. Local Worker secrets belong in an ignored `.dev.vars` file. Build and validate locally with `npm run build` and `npm run preview`; deploy explicitly with `npm run deploy`.
 
 ---
 

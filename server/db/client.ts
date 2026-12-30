@@ -1,4 +1,3 @@
-import pg from 'pg';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,11 +19,25 @@ import type {
   VerdictType,
 } from '../types/index.ts';
 
-const { Pool } = pg;
-
 type DbEngine = 'neon-postgresql' | 'local-sqlite' | 'none';
 
-let pool: pg.Pool | null = null;
+interface PostgresQueryResult {
+  rows: any[];
+  rowCount: number | null;
+}
+
+interface PostgresClient {
+  query(query: string, values?: any[]): Promise<PostgresQueryResult>;
+  release(): void | Promise<void>;
+}
+
+interface PostgresPool {
+  connect(): Promise<PostgresClient>;
+  query(query: string, values?: any[]): Promise<PostgresQueryResult>;
+  end(): Promise<void>;
+}
+
+let pool: PostgresPool | null = null;
 let sqliteDb: DatabaseSync | null = null;
 let activeEngine: DbEngine = 'none';
 
@@ -49,16 +62,54 @@ function isValidPostgresUrl(url: string | undefined): url is string {
   return trimmed.startsWith('postgres://') || trimmed.startsWith('postgresql://');
 }
 
-async function tryConnectPostgres(connectionString: string): Promise<pg.Pool | null> {
-  // Attempt 1 & 2 with standard pg.Pool (allows Neon serverless cold wake)
+async function createPostgresPool(connectionString: string): Promise<PostgresPool> {
+  const options = {
+    connectionString,
+    ssl: { rejectUnauthorized: false },
+    max: 10,
+    idleTimeoutMillis: 30000,
+    connectionTimeoutMillis: 15000,
+  };
+
+  if (process.env.LINKORA_RUNTIME === 'cloudflare') {
+    const { Pool } = await import('@neondatabase/serverless');
+    return {
+      async query(query, values) {
+        const requestPool = new Pool(options);
+        try {
+          return await requestPool.query(query, values);
+        } finally {
+          await requestPool.end();
+        }
+      },
+      async connect() {
+        const requestPool = new Pool(options);
+        try {
+          const client = await requestPool.connect();
+          return {
+            query: (query: string, values?: any[]) => client.query(query, values),
+            async release() {
+              client.release();
+              await requestPool.end();
+            },
+          };
+        } catch (err) {
+          await requestPool.end();
+          throw err;
+        }
+      },
+      async end() {},
+    };
+  }
+
+  const { default: postgres } = await import('pg');
+  return new postgres.Pool(options);
+}
+
+async function tryConnectPostgres(connectionString: string): Promise<PostgresPool | null> {
+  // Retry once to allow a serverless PostgreSQL endpoint to wake after inactivity.
   for (let attempt = 1; attempt <= 2; attempt++) {
-    const candidate = new Pool({
-      connectionString,
-      ssl: { rejectUnauthorized: false },
-      max: 10,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 15000,
-    });
+    const candidate = await createPostgresPool(connectionString);
 
     try {
       const client = await candidate.connect();
@@ -67,7 +118,7 @@ async function tryConnectPostgres(connectionString: string): Promise<pg.Pool | n
         await bootstrapPostgresTables(client);
         return candidate;
       } finally {
-        client.release();
+        await client.release();
       }
     } catch (err: unknown) {
       await candidate.end().catch(() => {});
@@ -137,7 +188,7 @@ export async function initDatabase(): Promise<boolean> {
   return false;
 }
 
-async function bootstrapPostgresTables(client: pg.PoolClient) {
+async function bootstrapPostgresTables(client: PostgresClient) {
   await client.query(`
     CREATE TABLE IF NOT EXISTS users (
       id VARCHAR(36) PRIMARY KEY,
@@ -452,7 +503,7 @@ export async function persistScan(payload: ScanResultPayload, userId?: string | 
         await client.query('ROLLBACK');
         throw e;
       } finally {
-        client.release();
+        await client.release();
       }
     } catch (err) {
       console.error('[Linkora DB] Failed to persist scan summary:', err instanceof Error ? err.message : 'Unknown error');
@@ -922,7 +973,7 @@ export async function deleteUserAccount(userId: string): Promise<boolean> {
       await client.query('ROLLBACK');
       throw e;
     } finally {
-      client.release();
+      await client.release();
     }
   }
 
