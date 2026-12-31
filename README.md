@@ -50,6 +50,8 @@ Every report includes:
 
 ## Setup & Installation
 
+Node.js 22.x is used for local Node.js and Vercel deployments.
+
 ### 1. Install Dependencies
 ```bash
 npm install
@@ -61,13 +63,15 @@ Copy `.env.example` to `.env` (or configure secrets in your hosting platform):
 cp .env.example .env
 ```
 
-Required / supported server-side environment variables:
-- `GOOGLE_WEB_RISK_API_KEY`: Google Web Risk Lookup API key
-- `VIRUSTOTAL_API_KEY`: VirusTotal v3 API key
-- `URLHAUS_AUTH_KEY`: abuse.ch URLhaus Auth-Key
-- `ABUSEIPDB_API_KEY`: AbuseIPDB API v2 key
-- `GEMINI_API_KEY`: Gemini API key for supplementary explanations
-- `DATABASE_URL` *(optional)*: PostgreSQL connection string (e.g., Neon PostgreSQL) for optional registered user accounts and saved scan summaries. Guest scanning works without a database.
+Environment variables:
+- `DATABASE_URL` *(optional for guest scanning; required for accounts and persistence)*: PostgreSQL connection string, preferably a Neon pooled connection string for serverless deployments.
+- `GOOGLE_WEB_RISK_API_KEY`, `VIRUSTOTAL_API_KEY`, `URLHAUS_AUTH_KEY`, `ABUSEIPDB_API_KEY` *(optional)*: server-side threat-intelligence provider credentials. Each provider is unavailable without its key.
+- `GEMINI_API_KEY` *(optional)*: supplementary explanations and email language analysis.
+- `ENABLE_WEB_RISK`, `ENABLE_VIRUSTOTAL`, `ENABLE_URLHAUS`, `ENABLE_ABUSEIPDB` *(optional)*: set a provider switch to `false` to disable that provider; otherwise a configured provider is enabled.
+- `APP_URL` *(currently unused by the application)*: retained in the template for compatibility.
+- `NODE_ENV` and `PORT`: local Node server settings. Vercel supplies its runtime configuration.
+
+`DISABLE_LOCAL_DB_FALLBACK` and `LINKORA_RUNTIME` are Cloudflare Worker runtime settings from `wrangler.jsonc`; do not set them as Vercel secrets. Vercel disables the SQLite fallback in its API entry point because serverless filesystems are not persistent. `DISABLE_HMR` is a local Vite development setting. `TEST_REAL_FETCH` is only for tests that explicitly exercise live network behavior. `VERCEL` is supplied by Vercel and must not be added as a secret.
 
 ### 3. Database Setup (Optional PostgreSQL)
 If `DATABASE_URL` is configured, the backend automatically runs `migrations/001_initial_schema.sql`-compatible table initialization on startup. You can also apply `migrations/001_initial_schema.sql` directly to your PostgreSQL database. The Node.js server supports PostgreSQL through `pg`; Cloudflare Workers use Neon's serverless PostgreSQL driver and require a Neon connection string for account storage.
@@ -105,6 +109,21 @@ npx wrangler secret put ABUSEIPDB_API_KEY
 ```
 
 `DATABASE_URL` is required for registered accounts and persistent history; without it, guest scans remain available but account persistence is disabled. Local Worker secrets belong in an ignored `.dev.vars` file. Build and validate locally with `npm run build` and `npm run preview`; deploy explicitly with `npm run deploy`.
+
+### Vercel
+
+Import the `main` branch without changing the existing Cloudflare configuration. Configure:
+
+- **Framework Preset:** Vite
+- **Root Directory:** repository root
+- **Build Command:** `npm run build:vercel`
+- **Output Directory:** `dist/client`
+- **Install Command:** `npm ci`
+- **Node.js Version:** 22.x
+
+The `api/[...path].ts` Node function passes every `/api/*` request to the existing Express app; Vercel serves the Vite output for assets and the SPA rewrite for frontend routes. Configure `DATABASE_URL` and any provider keys above as Vercel environment variables (Production, Preview, and Development as needed); no key values belong in this repository. `DATABASE_URL` is needed for account/session persistence. The API function reuses its database pool within a warm instance and Vercel does not use the local SQLite fallback.
+
+Vercel serverless instances are ephemeral: in-memory rate-limit buckets and guest scan lookups are per-instance and are not durable or shared across instances. Logged-in history and account sessions are database-backed. Domain inspection, DNS/TLS checks, and provider calls are subject to the selected Vercel plan's function execution limits; long or cold external checks may time out. Configure a Neon pooled connection string and ensure the Vercel plan permits the duration needed by the complete checks.
 
 ---
 

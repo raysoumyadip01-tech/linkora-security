@@ -66,7 +66,7 @@ async function createPostgresPool(connectionString: string): Promise<PostgresPoo
   const options = {
     connectionString,
     ssl: { rejectUnauthorized: false },
-    max: 10,
+    max: process.env.VERCEL === '1' ? 1 : 10,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 15000,
   };

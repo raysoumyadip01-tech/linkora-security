@@ -10,7 +10,7 @@ export default defineConfig(({mode}) => {
     plugins: [
       react(),
       tailwindcss(),
-      ...(mode === 'test' ? [] : [cloudflare()]),
+      ...(mode === 'test' || mode === 'vercel' ? [] : [cloudflare()]),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -30,6 +30,7 @@ export default defineConfig(({mode}) => {
         },
       },
     ],
+    ...(mode === 'vercel' ? { build: { outDir: path.resolve(__dirname, 'dist/client') } } : {}),
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
